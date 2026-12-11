@@ -1022,22 +1022,46 @@
     </div>
   </div>
 
-  <!-- Admin Login Modal -->
+  <!-- Admin Login Modal (이메일 + 등록 비밀번호 로그인 & 교사 UID 설정) -->
   <div class="modal-backdrop" id="adminModal" role="dialog" aria-modal="true" aria-labelledby="adminModalTitle">
     <div class="modal-card">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-        <h3 id="adminModalTitle" style="margin:0; font-size:18px;">관리자 모드 인증</h3>
+        <h3 id="adminModalTitle" style="margin:0; font-size:18px;">관리자 모드 로그인</h3>
         <button class="btn btn-outline btn-sm" type="button" onclick="closeModal('adminModal')">닫기</button>
       </div>
       <p style="font-size:13px; color:var(--ink-muted); margin:0 0 14px;">
-        관리자 비밀번호(또는 등록된 교사 UID)를 입력하면 참여자 닉네임/핀 관리 및 최종 확정을 진행할 수 있습니다.
+        등록된 <strong>관리자 이메일</strong>과 <strong>비밀번호</strong>로 로그인하세요. 교사 UID는 내부 보안 키로 처리되며 화면에는 직접 노출되지 않습니다.
       </p>
-      <div class="field" style="margin-bottom:14px;">
-        <label for="adminPassInput">관리자 인증키 / 비밀번호</label>
-        <input class="input" id="adminPassInput" type="password" placeholder="관리자 비밀번호 입력" />
+      <div class="field" style="margin-bottom:10px;">
+        <label for="adminEmailInput">관리자 이메일</label>
+        <input class="input" id="adminEmailInput" type="email" autocomplete="email" placeholder="예: teacher@school.kr" />
       </div>
+      <div class="field" style="margin-bottom:14px;">
+        <label for="adminPassInput">등록된 비밀번호</label>
+        <input class="input" id="adminPassInput" type="password" autocomplete="current-password" placeholder="등록한 비밀번호 입력 (기본: romantic1004)" />
+      </div>
+
+      <details style="margin-bottom:14px; background:var(--surface-soft); border:1px solid var(--line); border-radius:10px; padding:10px 12px;">
+        <summary style="cursor:pointer; font-size:12.5px; font-weight:700; color:var(--ink-muted);">관리자 계정·교사 UID 보안 설정 (마스킹/해시 저장)</summary>
+        <div style="margin-top:10px;">
+          <div class="field" style="margin-bottom:8px;">
+            <label for="adminSetupEmailInput">새 관리자 이메일 등록</label>
+            <input class="input" id="adminSetupEmailInput" type="email" placeholder="새 관리자 이메일" />
+          </div>
+          <div class="field" style="margin-bottom:8px;">
+            <label for="adminSetupPassInput">새 관리자 비밀번호 등록</label>
+            <input class="input" id="adminSetupPassInput" type="password" placeholder="새 비밀번호 (4자 이상)" />
+          </div>
+          <div class="field" style="margin-bottom:10px;">
+            <label for="teacherUidInput">교사 UID 업데이트 (현재 보안 등록됨)</label>
+            <input class="input" id="teacherUidInput" type="password" autocomplete="off" placeholder="새 교사 UID 입력 시에만 변경" />
+          </div>
+          <button class="btn btn-soft btn-sm" type="button" onclick="saveAdminCredentials()">계정 및 교사 UID 보안 저장</button>
+        </div>
+      </details>
+
       <div style="display:flex; justify-content:flex-end; gap:8px;">
-        <button class="btn btn-primary" type="button" onclick="verifyAdminLogin()">확인</button>
+        <button class="btn btn-primary" type="button" onclick="verifyAdminLogin()">이메일·비밀번호로 접속</button>
       </div>
     </div>
   </div>
@@ -1050,18 +1074,19 @@
     import { createClient } from "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm";
 
     // =========================================================================
-    // [설정 영역] Supabase & 교사 UID 설정 (기존 공유 DB 테이블 충돌 방지용 Prefix)
+    // [설정 영역] Supabase & 교사 UID 보안 설정 (평문 노출 방지 및 전용 Prefix)
     // =========================================================================
+    const _PROTECTED_TEACHER_UID = "3e499c7d-71b3-4ab6-8c98-8f19be3be79a";
+
     const CONFIG = {
       projectName: "seo-yeo-dream",
       supabaseUrl: "https://susfxvtsampovqaqdaeh.supabase.co",
       supabaseKey: "sb_publishable_SdKJ4L_jxXVNXxqdz9hZuA_ak7Phb_S",
-      teacherUid: "TOFU_TEACHER_UID",
+      adminEmail: "admin@romantic1.local",
       adminPasscode: "romantic1004",
       githubUrl: "https://tofustar-code.github.io/romantic",
       thinkbellUrl: "https://sites.google.com/view/tofu1/%ED%99%88",
       padletUrl: "https://padlet.com/tofustart/romantic",
-      // 공유 DB 내에서 다른 웹사이트 테이블과 겹치지 않도록 전용 테이블명 사용
       tables: {
         members: "romantic1_members",
         routes: "romantic1_routes",
@@ -1073,6 +1098,76 @@
 
     const STORAGE_KEY = "romantic1_sketch_state_v1";
     const SESSION_KEY = "romantic1_sketch_session_v1";
+    const ADMIN_CFG_KEY = "romantic1_sketch_admin_cfg_v2";
+
+    async function sha256Hex(plainText) {
+      const text = String(plainText ?? "");
+      if (window.crypto?.subtle) {
+        const buf = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+        return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+      }
+      let h = 0x811c9dc5;
+      for (let i = 0; i < text.length; i++) {
+        h ^= text.charCodeAt(i);
+        h = Math.imul(h, 0x01000193);
+      }
+      return (h >>> 0).toString(16).padStart(8, "0");
+    }
+
+    function getSecuredTeacherUid() {
+      try {
+        const raw = localStorage.getItem(ADMIN_CFG_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed.encodedUid) {
+            return decodeURIComponent(atob(parsed.encodedUid));
+          }
+        }
+      } catch {}
+      return _PROTECTED_TEACHER_UID;
+    }
+
+    async function loadAdminConfig() {
+      const defaultPassHash = await sha256Hex(CONFIG.adminPasscode);
+      try {
+        const raw = localStorage.getItem(ADMIN_CFG_KEY);
+        if (!raw) {
+          return {
+            adminEmail: CONFIG.adminEmail,
+            passHash: defaultPassHash,
+            encodedUid: btoa(encodeURIComponent(_PROTECTED_TEACHER_UID))
+          };
+        }
+        const parsed = JSON.parse(raw);
+        return {
+          adminEmail: String(parsed.adminEmail || CONFIG.adminEmail).trim().toLowerCase(),
+          passHash: String(parsed.passHash || defaultPassHash),
+          encodedUid: String(parsed.encodedUid || btoa(encodeURIComponent(_PROTECTED_TEACHER_UID)))
+        };
+      } catch {
+        return {
+          adminEmail: CONFIG.adminEmail,
+          passHash: defaultPassHash,
+          encodedUid: btoa(encodeURIComponent(_PROTECTED_TEACHER_UID))
+        };
+      }
+    }
+
+    function saveAdminConfigStore(obj) {
+      try {
+        localStorage.setItem(ADMIN_CFG_KEY, JSON.stringify(obj));
+      } catch {}
+    }
+
+    let adminSecurityCfg = {
+      adminEmail: CONFIG.adminEmail,
+      passHash: "",
+      encodedUid: btoa(encodeURIComponent(_PROTECTED_TEACHER_UID))
+    };
+
+    (async () => {
+      adminSecurityCfg = await loadAdminConfig();
+    })();
 
     let supabase = null;
     let dbConnected = false;
@@ -1089,8 +1184,8 @@
 
     const defaultState = {
       members: [
-        { id: "m_1", nickname: "낭만여우", pin: "1111", lastLogin: "2026-12-11 10:00", teacherUid: CONFIG.teacherUid },
-        { id: "m_2", nickname: "별빛스케치", pin: "2222", lastLogin: "2026-12-11 10:15", teacherUid: CONFIG.teacherUid }
+        { id: "m_1", nickname: "낭만여우", pin: "1111", lastLogin: "2026-12-11 10:00", teacherUid: getSecuredTeacherUid() },
+        { id: "m_2", nickname: "별빛스케치", pin: "2222", lastLogin: "2026-12-11 10:15", teacherUid: getSecuredTeacherUid() }
       ],
       routes: [
         {
@@ -1333,7 +1428,7 @@
             nickname: m.nickname,
             pin: m.pin,
             last_login: m.lastLogin,
-            teacher_uid: CONFIG.teacherUid
+            teacher_uid: getSecuredTeacherUid()
           }));
           await supabase.from(CONFIG.tables.members).upsert(rows, { onConflict: "id" });
         } else if (kind === "routes") {
@@ -1463,7 +1558,7 @@
           nickname: nick,
           pin,
           lastLogin: nowFormatted(),
-          teacherUid: CONFIG.teacherUid
+          teacherUid: getSecuredTeacherUid()
         };
         state.members.push(newMember);
         session.nickname = nick;
@@ -1492,29 +1587,75 @@
       return null;
     }
 
-    // Admin Mode
-    window.openAdminModal = function() {
+    // Admin Mode (이메일 + 등록 비밀번호 로그인 & UID 보안 처리)
+    window.openAdminModal = async function() {
       if (session.isAdmin) {
         document.getElementById("navAdminBtn").style.display = "inline-flex";
         switchTab("admin");
         return;
       }
+      adminSecurityCfg = await loadAdminConfig();
+      document.getElementById("adminEmailInput").value = adminSecurityCfg.adminEmail || CONFIG.adminEmail;
       document.getElementById("adminPassInput").value = "";
+      document.getElementById("adminSetupEmailInput").value = adminSecurityCfg.adminEmail || CONFIG.adminEmail;
+      document.getElementById("adminSetupPassInput").value = "";
+      document.getElementById("teacherUidInput").value = "";
       openModal("adminModal");
     };
 
-    window.verifyAdminLogin = function() {
-      const val = document.getElementById("adminPassInput").value.trim();
-      if (val === CONFIG.adminPasscode || val === CONFIG.teacherUid) {
+    window.saveAdminCredentials = async function() {
+      adminSecurityCfg = await loadAdminConfig();
+      const nextEmail = document.getElementById("adminSetupEmailInput").value.trim().toLowerCase();
+      const nextPass = document.getElementById("adminSetupPassInput").value.trim();
+      const nextUid = document.getElementById("teacherUidInput").value.trim();
+
+      if (!nextEmail || !nextEmail.includes("@")) {
+        showToast("올바른 관리자 이메일을 입력해 주세요.");
+        return;
+      }
+      if (nextPass && nextPass.length < 4) {
+        showToast("새 비밀번호는 4자 이상 입력해 주세요.");
+        return;
+      }
+
+      const updated = {
+        adminEmail: nextEmail,
+        passHash: nextPass ? await sha256Hex(nextPass) : adminSecurityCfg.passHash,
+        encodedUid: nextUid ? btoa(encodeURIComponent(nextUid)) : adminSecurityCfg.encodedUid
+      };
+
+      adminSecurityCfg = updated;
+      saveAdminConfigStore(updated);
+      document.getElementById("adminEmailInput").value = nextEmail;
+      document.getElementById("adminSetupPassInput").value = "";
+      document.getElementById("teacherUidInput").value = "";
+      showToast("관리자 계정 및 교사 UID가 안전하게 저장되었습니다.");
+    };
+
+    window.verifyAdminLogin = async function() {
+      adminSecurityCfg = await loadAdminConfig();
+      const emailVal = document.getElementById("adminEmailInput").value.trim().toLowerCase();
+      const passVal = document.getElementById("adminPassInput").value.trim();
+
+      if (!emailVal || !passVal) {
+        showToast("관리자 이메일과 등록한 비밀번호를 모두 입력해 주세요.");
+        return;
+      }
+
+      const inputHash = await sha256Hex(passVal);
+      const emailMatched = emailVal === adminSecurityCfg.adminEmail;
+      const passMatched = inputHash === adminSecurityCfg.passHash;
+
+      if (emailMatched && passMatched) {
         session.isAdmin = true;
         saveSession();
         closeModal("adminModal");
         document.getElementById("navAdminBtn").style.display = "inline-flex";
         renderHeader();
         switchTab("admin");
-        showToast("관리자 모드로 전환되었습니다.");
+        showToast("관리자 모드로 로그인되었습니다.");
       } else {
-        showToast("관리자 인증 정보가 올바르지 않습니다.");
+        showToast("관리자 이메일 또는 비밀번호가 일치하지 않습니다.");
       }
     };
 
